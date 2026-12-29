@@ -68,9 +68,20 @@ const path = require("node:path");
   await see(/Da incassare ancora 50/);
   await see("Il saldo di questa carta è finito.");
   await shot("06-empty");
-  await page.click("#again");
-  assert.equal(await page.inputValue("[name=code]"), "6");
-  await page.click("#cancel");
+  assert.equal(await page.locator("#remove").count(), 0);
+
+  // The same number can simply be typed again for the next customer.
+  await page.click("header [data-go=nuova]");
+  await page.fill("[name=code]", "6");
+  await page.click("[data-cents='5000']");
+  await page.fill("[name=buyer]", "Nuovo Cliente");
+  await page.fill("[name=recipient]", "Nuova Persona");
+  await page.click("form .primary");
+  await see(/Carta 6 registrata/);
+  await page.fill("#search", "6");
+  await page.press("#search", "Enter");
+  assert.match(await text(".plastic .amount"), /^50/);
+  assert.equal(await page.locator(".tabs button", { hasText: "Annullate" }).count(), 0);
 
   // Physical card, number already in use, then a free one.
   await page.click("header [data-go=nuova]");
@@ -79,7 +90,7 @@ const path = require("node:path");
   await page.fill("[name=buyer]", "Paola Finta");
   await page.fill("[name=recipient]", "Gino Finto");
   await page.click("form .primary");
-  await see("La carta numero 11 è già in uso.");
+  await see("La carta numero 11 è già in uso: ha ancora un saldo.");
   await page.fill("[name=code]", "0500");
   await page.click("form .primary");
   await see(/Carta 500 registrata/);
@@ -127,8 +138,10 @@ const path = require("node:path");
   // Delete and restore, edit, settings.
   await page.fill("#search", "500");
   await page.press("#search", "Enter");
-  await page.click("#remove"); await page.click("#yes");
-  await see("Carta 500 eliminata");
+  await page.click("#remove"); await shot("14-cancel"); await page.click("#yes");
+  await see("Carta 500 annullata");
+  await page.fill("#search", "");
+  await page.getByText("Annullate 1").waitFor();
   await page.locator("#toast button").click();
   await page.locator("#pay").waitFor();
   await page.click("#edit"); await page.fill("#e-buyer", "Paola Cambiata"); await page.click("dialog .primary");

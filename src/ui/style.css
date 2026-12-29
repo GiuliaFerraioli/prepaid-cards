@@ -106,7 +106,6 @@ textarea.input { min-height: 210px; resize: vertical; }
 .pay .error { margin-top: 12px; }
 .pay .cancel { margin-top: 10px; }
 .notice { background: var(--sun-pale); color: var(--sun-ink); border-radius: 10px; padding: 16px 20px; margin-bottom: 18px; }
-.notice .btn { margin-top: 12px; color: var(--ink); }
 .history { grid-column: 1 / -1; }
 .history h2 { margin-bottom: 8px; }
 table { width: 100%; border-collapse: collapse; }

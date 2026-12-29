@@ -13,7 +13,6 @@ const KEEP_BACKUPS = 90;
 
 const DEFAULT_SETTINGS = {
   presets: [5000, 10000, 15000, 20000],
-  reusePhysical: true,
   expiryMonths: 0,
   message:
     "Ciao {acquirente}! Ecco la carta regalo del Ristorante Carlo Ferraioli per {destinatario}.\n\n" +
@@ -229,7 +228,7 @@ class Store {
   assertNumberFree(db, card) {
     const key = Codes.normalize(card.code);
     if (db.cards.some((c) => c.id !== card.id && isLive(c) && Codes.normalize(c.code) === key))
-      fail(`La carta numero ${card.code} è già in uso.`);
+      fail(`La carta numero ${card.code} è già in uso: ha ancora un saldo.`);
   }
 
   movement(type, cents, note = "") {
@@ -269,9 +268,6 @@ class Store {
         if (!/^\d{1,20}$/.test(clean(input.code))) fail("Scrivi il numero stampato sulla carta (solo cifre).");
         card.code = Codes.normalize(input.code);
         this.assertNumberFree(db, card);
-        const usedBefore = db.cards.some((c) => c.type === "fisica" && !c.deletedAt && c.code === card.code);
-        if (usedBefore && !db.settings.reusePhysical)
-          fail(`La carta numero ${card.code} è già stata venduta. Per riusarla, attiva l'opzione nelle Impostazioni.`);
       }
       db.cards.push(card);
       return card.id;
@@ -283,7 +279,7 @@ class Store {
     if (cents === null || (cents === 0 && kind !== "correzione")) fail("Scrivi un importo, per esempio 45 oppure 45,50.");
     this.change((db) => {
       const card = this.find(db, id);
-      if (card.deletedAt) fail("Questa carta è stata eliminata.");
+      if (card.deletedAt) fail("Questa carta è stata annullata.");
       const balance = balanceOf(card);
       if (kind === "spesa") {
         if (card.expiresAt && card.expiresAt < dayKey(this.now())) fail("Questa carta è scaduta. Se vuoi accettarla, cambia la scadenza in Modifica dati.");
@@ -304,7 +300,7 @@ class Store {
   undo(id, movementId) {
     this.change((db) => {
       const card = this.find(db, id);
-      if (card.deletedAt) fail("Questa carta è stata eliminata.");
+      if (card.deletedAt) fail("Questa carta è stata annullata.");
       const m = card.movements.find((x) => x.id === movementId);
       if (!m || !["spesa", "ricarica", "correzione"].includes(m.type)) fail("Questo movimento non si può annullare.");
       if (card.movements.some((x) => x.undoes === m.id)) fail("Questo movimento è già stato annullato.");
@@ -346,7 +342,7 @@ class Store {
     const message = String(input.message ?? "").trim().slice(0, 2000);
     if (!message.includes("{codice}")) fail("Il messaggio deve contenere {codice}, altrimenti il cliente non riceve il codice.");
     this.change((db) => {
-      db.settings = { presets: [...new Set(presets)].slice(0, 8), reusePhysical: Boolean(input.reusePhysical), expiryMonths: months, message };
+      db.settings = { presets: [...new Set(presets)].slice(0, 8), expiryMonths: months, message };
     });
   }
 

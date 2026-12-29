@@ -74,7 +74,7 @@ test("spend, overspend, undo, run out, reuse the number", () => {
   assert.throws(() => store.restore(second), /già in uso/);
 });
 
-test("top-up cannot be undone after being spent; reuse can be switched off", () => {
+test("top-up cannot be undone after being spent; used-up and cancelled numbers are free again", () => {
   const { store } = fresh();
   const id = store.issue(physical({ amount: "10" }));
   store.move(id, "ricarica", "20");
@@ -82,8 +82,12 @@ test("top-up cannot be undone after being spent; reuse can be switched off", () 
   const up = card(store, id).movements.find((m) => m.type === "ricarica");
   assert.throws(() => store.undo(id, up.id), /già stata spesa/);
   store.move(id, "correzione", "0");
-  store.saveSettings({ ...store.state().settings, presets: "50 100", reusePhysical: false });
-  assert.throws(() => store.issue(physical()), /già stata venduta/);
+  const second = store.issue(physical({ recipient: "Seconda" }));
+  assert.throws(() => store.issue(physical()), /già in uso/);
+  store.remove(second);
+  const third = store.issue(physical({ recipient: "Terza" }));
+  assert.equal(card(store, third).balance, 10000);
+  assert.deepEqual(store.state().cards.map((c) => c.status), ["esaurita", "eliminata", "attiva"]);
 });
 
 test("digital cards need payment, get unique codes, expire, do not top up", () => {

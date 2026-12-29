@@ -11,7 +11,7 @@ const NAMES = {
   emissione: "Carta emessa", importazione: "Saldo dalla vecchia app", allineamento: "Aggiornato dalla vecchia app",
   spesa: "Spesa", ricarica: "Ricarica", correzione: "Saldo corretto", annullo: "Annullamento",
 };
-const STATUS = { attiva: "Attiva", esaurita: "Esaurita", scaduta: "Scaduta", eliminata: "Eliminata" };
+const STATUS = { attiva: "Attiva", esaurita: "Esaurita", scaduta: "Scaduta", eliminata: "Annullata" };
 
 let state = { status: "setup" };
 let page = "carte";
@@ -121,9 +121,11 @@ function render() {
 }
 
 function renderList() {
+  if (filter === "eliminata" && !state.cards.some((c) => c.deletedAt)) filter = "attiva";
   const count = (s) => state.cards.filter((c) => c.status === s || (s === "attiva" && c.status === "scaduta")).length;
   $(".tabs").hidden = Boolean(query.trim());
-  $(".tabs").innerHTML = [["attiva", "Attive"], ["esaurita", "Esaurite"], ["eliminata", "Eliminate"]]
+  $(".tabs").innerHTML = [["attiva", "Attive"], ["esaurita", "Esaurite"], ["eliminata", "Annullate"]]
+    .filter(([k]) => k !== "eliminata" || count(k))
     .map(([k, l]) => `<button data-filter="${k}" aria-pressed="${filter === k}">${l} ${count(k)}</button>`).join("");
   $(".tabs").querySelectorAll("button").forEach((b) => (b.onclick = () => { filter = b.dataset.filter; renderList(); }));
 
@@ -187,7 +189,7 @@ function renderPane() {
       <div class="actions">
         ${c.deletedAt ? `<button class="link" id="restore">Ripristina la carta</button>` : `
         ${digital && c.balance > 0 ? `<button class="link" id="send">Invia al cliente</button>` : ""}
-        <button class="link" id="edit">Modifica dati</button><button class="link" id="remove">Elimina</button>`}
+        <button class="link" id="edit">Modifica dati</button>${c.balance > 0 ? `<button class="link" id="remove">Annulla carta</button>` : ""}`}
       </div>
     </div>
     <div>${sidePanel(c)}</div>
@@ -202,7 +204,6 @@ function renderPane() {
   on("#send", () => sendDialog(c.id));
   on("#edit", () => editDialog(c));
   on("#remove", () => removeDialog(c));
-  on("#again", () => startNew({ type: "fisica", code: c.code }));
   pane.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => { mode = b.dataset.mode; renderPane(); $("#amount")?.focus(); }));
   pane.querySelectorAll("[data-undo]").forEach((b) => (b.onclick = () => undo(c.id, b.dataset.undo)));
   const form = $("#pay", pane);
@@ -210,13 +211,11 @@ function renderPane() {
 }
 
 function sidePanel(c) {
-  if (c.deletedAt) return `<div class="notice">Questa carta è stata eliminata il ${dateTime(c.deletedAt)} e non si può usare.</div>`;
+  if (c.deletedAt) return `<div class="notice">Questa carta è stata annullata il ${dateTime(c.deletedAt)} e non si può usare.</div>`;
   const tools = (list) => `<div class="modes">${list.map(([k, l]) => `<button class="link" data-mode="${k}">${l}</button>`).join("")}</div>`;
   const more = [c.type === "fisica" && ["ricarica", "Ricarica la carta"], ["correzione", "Correggi il saldo"]].filter(Boolean);
-  if (mode === "spesa" && c.status === "esaurita") {
-    const free = c.type === "fisica" && state.settings.reusePhysical && !state.cards.some((o) => o.key === c.key && o.balance > 0 && !o.deletedAt);
-    return `<div class="notice">Il saldo di questa carta è finito.${free ? `<br><button class="btn" id="again">Rivendi questo numero</button>` : ""}</div>${tools(more)}`;
-  }
+  if (mode === "spesa" && c.status === "esaurita")
+    return `<div class="notice">Il saldo di questa carta è finito.</div>${tools(more)}`;
   if (mode === "spesa" && c.status === "scaduta")
     return `<div class="notice">Questa carta è scaduta il ${day(c.expiresAt)}. Per accettarla lo stesso, cambia la scadenza in Modifica dati.</div>`;
   const t = {
@@ -383,14 +382,14 @@ function editDialog(c) {
 }
 
 function removeDialog(c) {
-  openDialog(`<h2>Eliminare la carta ${esc(c.code)}?</h2>
-    <p>${c.balance > 0 ? `Sulla carta ci sono ancora <b>${euro(c.balance)}</b>, che il cliente non potrà più usare. ` : ""}La ritrovi tra le Eliminate e puoi ripristinarla.</p>
-    <div class="end"><button class="btn" data-close>Tieni la carta</button><button class="btn danger" id="yes">Elimina</button></div>`);
+  openDialog(`<h2>Annullare la carta ${esc(c.code)}?</h2>
+    <p>Sulla carta ci sono ancora <b>${euro(c.balance)}</b>, che il cliente non potrà più usare. Fallo solo per una carta registrata per errore, rimborsata o persa.</p><p>La ritrovi tra le Annullate e puoi ripristinarla.</p>
+    <div class="end"><button class="btn" data-close>Tieni la carta</button><button class="btn danger" id="yes">Annulla carta</button></div>`);
   $("#yes", dialog).onclick = () => attempt(async () => {
     dialog.close();
     await call("remove", c.id);
     selected = null; render();
-    toast(`Carta ${c.code} eliminata`, { label: "Ripristina", run: () => attempt(async () => { await call("restore", c.id); select(c.id); }) });
+    toast(`Carta ${c.code} annullata`, { label: "Ripristina", run: () => attempt(async () => { await call("restore", c.id); select(c.id); }) });
   });
 }
 
@@ -459,7 +458,6 @@ async function renderSettings() {
       <div class="fields">
         <div><label for="s-p">Importi proposti</label><input class="input" id="s-p" name="presets" value="${s.presets.map(plainEuro).join(" ")}"></div>
         <div><label for="s-m">Mesi di validità <small>(0 = senza scadenza)</small></label><input class="input" id="s-m" name="expiryMonths" inputmode="numeric" value="${s.expiryMonths}"></div>
-        <label class="check wide"><input type="checkbox" name="reusePhysical" ${s.reusePhysical ? "checked" : ""}><span>Le carte fisiche esaurite si possono rivendere con lo stesso numero</span></label>
         <div class="wide"><label for="s-t">Messaggio per le carte digitali</label><textarea class="input" id="s-t" name="message">${esc(s.message)}</textarea>
         <p class="hint">L'app sostituisce {acquirente}, {destinatario}, {codice}, {importo} e {scadenza} con i dati della carta.</p></div>
         <p class="error wide" role="alert"></p></div>
@@ -472,7 +470,7 @@ async function renderSettings() {
   $("#move").onclick = moveFolder;
   wireBackups();
   onSubmit($("form", main), async (data) => {
-    await call("saveSettings", { ...Object.fromEntries(data), reusePhysical: data.has("reusePhysical") });
+    await call("saveSettings", Object.fromEntries(data));
     render(); toast("Impostazioni salvate");
   });
 }
