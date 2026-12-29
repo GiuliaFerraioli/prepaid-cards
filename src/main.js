@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, nativeImage, Menu, session } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, ClipboardItem, nativeImage, Menu, session } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { Store, UserError } = require("./lib/store");
@@ -58,8 +58,11 @@ const actions = {
     pendingImport = null;
     return counts;
   },
-  copyImage: (dataUrl) => { clipboard.writeImage(cardImage(dataUrl)); },
-  copyText: (text) => { clipboard.writeText(String(text)); },
+  async copyImage(dataUrl) {
+    const png = new Blob([cardImage(dataUrl).toPNG()], { type: "image/png" });
+    await clipboard.write([new ClipboardItem({ "image/png": png })]);
+  },
+  async copyText(text) { await clipboard.writeText(String(text)); },
   async saveImage(dataUrl, name) {
     const image = cardImage(dataUrl);
     const file = `Carta regalo ${String(name).replace(/[^\w-]/g, "")}.png`;

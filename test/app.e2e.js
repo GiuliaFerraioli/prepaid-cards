@@ -24,12 +24,15 @@ const path = require("node:path");
     const page = await app.firstWindow();
     page.on("pageerror", (e) => { console.error("PAGE ERROR", e); process.exitCode = 1; });
     page.on("console", (m) => { if (m.type() === "error") { console.error("CONSOLE", m.text()); process.exitCode = 1; } });
-    await app.evaluate(({ dialog, shell, clipboard }, file) => {
-      global.opened = []; global.copied = null;
+    await app.evaluate(({ dialog, shell }, [file, png]) => {
+      // Only what would open a window or another app is faked, and only if it exists.
+      for (const [o, k] of [[dialog, "showOpenDialog"], [dialog, "showSaveDialog"], [shell, "openExternal"], [shell, "openPath"]])
+        if (typeof o[k] !== "function") throw new Error(`Electron has no ${k}`);
+      global.opened = [];
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: png });
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
       shell.openExternal = async (u) => { global.opened.push(u); };
-      clipboard.writeImage = (i) => { global.copied = i.getSize(); };
-    }, old);
+    }, [old, path.join(root, "salvata.png")]);
     return { app, page };
   };
   let { app, page } = await launch();
@@ -123,17 +126,50 @@ const path = require("node:path");
   await see(/pronta/);
   await shot("08-send");
   if (shots) fs.writeFileSync(path.join(shots, "card.png"), Buffer.from((await page.getAttribute(".send img", "src")).split(",")[1], "base64"));
+  // The real clipboard: keep what the person had copied and put it back after.
+  await app.evaluate(async ({ clipboard }) => {
+    global.before = [];
+    for (const item of await clipboard.read()) {
+      const kept = {};
+      for (const t of item.types) try { kept[t] = await item.getType(t); } catch { /* not readable */ }
+      if (Object.keys(kept).length) global.before.push(kept);
+    }
+  });
+  const clip = () => app.evaluate(async ({ clipboard, nativeImage }) => {
+    const items = await clipboard.read();
+    const item = items.find((i) => i.types.includes("image/png"));
+    const size = item && nativeImage.createFromBuffer(Buffer.from(await (await item.getType("image/png")).arrayBuffer())).getSize();
+    return { size, text: await clipboard.readText() };
+  });
   await page.click("#wa");
   await see(/WhatsApp aperto/);
   await page.click("#mail");
   await see(/Email aperta/);
-  const { opened, copied } = await app.evaluate(() => ({ opened: global.opened, copied: global.copied }));
+  const opened = await app.evaluate(() => global.opened);
+  assert.deepEqual((await clip()).size, { width: 1080, height: 1600 });
+  await page.click("#ct");
+  await see("Messaggio copiato.");
+  assert.match((await clip()).text, /Codice: OE-/);
+  await page.click("#ci");
+  await see("Immagine copiata.");
+  assert.equal((await clip()).size.width, 1080);
+  await page.click("#si");
+  await see("Immagine salvata.");
+  assert.equal(fs.readFileSync(path.join(root, "salvata.png")).readUInt32BE(16), 1080);
+  // Copying fails: WhatsApp still opens.
+  await app.evaluate(({ clipboard }) => { global.write = clipboard.write; clipboard.write = async () => { throw new Error("no"); }; });
+  await page.click("#wa");
+  await see(/Non sono riuscito a copiare/);
+  assert.equal(await app.evaluate(() => global.opened.length), 3);
+  await app.evaluate(async ({ clipboard, ClipboardItem }) => {
+    clipboard.write = global.write;
+    try { if (global.before.length) await clipboard.write(global.before.map((k) => new ClipboardItem(k))); else clipboard.clear(); } catch (e) { console.error("clipboard not restored", e.message); }
+  });
   assert.match(opened[0], /^(whatsapp:\/\/send\?phone=|https:\/\/wa\.me\/)393330000000/);
   const message = decodeURIComponent(opened[0].split("text=")[1]);
   assert.match(message, /Codice: OE-[A-Z0-9]{5}\nValore: 150/);
   assert.ok(!/[{}]/.test(message));
   assert.match(opened[1], /^mailto:prova%40example\.com\?subject=/);
-  assert.equal(copied.width, 1080);
   const code = /OE-\w{5}/.exec(message)[0];
   await page.click("[data-close]");
   await shot("09-digital");

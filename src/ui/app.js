@@ -363,10 +363,16 @@ async function sendDialog(id) {
       <p class="hint" id="done" role="status"></p>
       <button class="btn" data-close>Chiudi</button></div></div>`, true);
   const say = (sel, fn, text) => ($(sel, dialog).onclick = async () => {
-    try { if ((await fn()) !== false) $("#done", dialog).textContent = text; } catch (e) { $("#done", dialog).textContent = e.message; }
+    try { const r = await fn(); if (r !== false) $("#done", dialog).textContent = typeof r === "string" ? r : text; } catch (e) { $("#done", dialog).textContent = e.message; }
   });
-  say("#wa", async () => { await call("copyImage", image); await call("openWhatsApp", c.phone, messageFor(c)); }, "WhatsApp aperto. Incolla l'immagine con Ctrl+V e invia.");
-  say("#mail", async () => { await call("copyImage", image); await call("openEmail", c.email, "La tua carta regalo, Ristorante Carlo Ferraioli", messageFor(c)); }, "Email aperta. Incolla l'immagine con Ctrl+V e invia.");
+  // The chat must open even if the picture could not be copied.
+  const sendWith = async (open) => {
+    const copied = await call("copyImage", image).then(() => true, () => false);
+    await open();
+    if (!copied) return "Non sono riuscito a copiare l'immagine: premi Salva immagine e allegala al messaggio.";
+  };
+  say("#wa", () => sendWith(() => call("openWhatsApp", c.phone, messageFor(c))), "WhatsApp aperto. Incolla l'immagine con Ctrl+V e invia.");
+  say("#mail", () => sendWith(() => call("openEmail", c.email, "La tua carta regalo, Ristorante Carlo Ferraioli", messageFor(c))), "Email aperta. Incolla l'immagine con Ctrl+V e invia.");
   say("#ci", () => call("copyImage", image), "Immagine copiata.");
   say("#ct", () => call("copyText", messageFor(c)), "Messaggio copiato.");
   say("#si", () => call("saveImage", image, c.code), "Immagine salvata.");
