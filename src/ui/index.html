@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'">
+<title>Carte Regalo</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <img src="img/logo.webp" alt="Ristorante Carlo Ferraioli" width="140" height="50">
+  <nav aria-label="Sezioni">
+    <button data-go="carte">Carte</button>
+    <button data-go="impostazioni">Impostazioni</button>
+  </nav>
+  <button class="btn primary" data-go="nuova" title="Ctrl+N">Nuova carta</button>
+</header>
+<main id="main"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dialog"></dialog>
+<script src="../lib/money.js"></script>
+<script src="cardimage.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+{
+  "name": "carte-regalo",
+  "productName": "Carte Regalo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Registro delle carte regalo del Ristorante Carlo Ferraioli",
+  "author": "Ristorante Carlo Ferraioli",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "test:app": "node test/app.e2e.js",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "build": {
+    "appId": "it.carloferraioli.carteregalo",
+    "files": [
+      "src/**/*"
+    ],
+    "electronLanguages": [
+      "it",
+      "en-US"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "shortcutName": "Carte Regalo",
+      "artifactName": "Installa-Carte-Regalo-${version}.${ext}",
+      "deleteAppDataOnUninstall": false
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
+  }
+}
