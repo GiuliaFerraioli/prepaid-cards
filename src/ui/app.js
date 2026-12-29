@@ -5,10 +5,11 @@ const plainEuro = (c) => euro(c).replace(/[.\u00a0€]/g, "");
 const main = $("#main"), dialog = $("#dialog"), toastBox = $("#toast");
 const dateTime = (iso) => new Date(iso).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const day = (key) => key.split("-").reverse().join("/");
+const isOff = (c) => c.status === "esaurita" || c.status === "eliminata";
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 const NAMES = {
-  emissione: "Carta emessa", importazione: "Saldo dalla vecchia app", allineamento: "Aggiornato dalla vecchia app",
+  emissione: "Carta emessa", importazione: "Carta emessa", allineamento: "Saldo aggiornato",
   spesa: "Spesa", ricarica: "Ricarica", correzione: "Saldo corretto", annullo: "Annullamento",
 };
 const STATUS = { attiva: "Attiva", esaurita: "Esaurita", scaduta: "Scaduta", eliminata: "Annullata" };
@@ -19,6 +20,7 @@ let filter = "attiva";
 let query = "";
 let selected = null;
 let mode = "spesa";
+let accepted = null; // expired card he has just chosen to accept
 
 async function call(name, ...args) {
   const r = await window.api.call(name, ...args);
@@ -121,21 +123,21 @@ function render() {
 }
 
 function renderList() {
-  if (filter === "eliminata" && !state.cards.some((c) => c.deletedAt)) filter = "attiva";
+  if (["eliminata", "scaduta"].includes(filter) && !state.cards.some((c) => c.status === filter)) filter = "attiva";
   const count = (s) => state.cards.filter((c) => c.status === s || (s === "attiva" && c.status === "scaduta")).length;
   $(".tabs").hidden = Boolean(query.trim());
-  $(".tabs").innerHTML = [["attiva", "Attive"], ["esaurita", "Esaurite"], ["eliminata", "Annullate"]]
-    .filter(([k]) => k !== "eliminata" || count(k))
-    .map(([k, l]) => `<button data-filter="${k}" aria-pressed="${filter === k}">${l} ${count(k)}</button>`).join("");
+  $(".tabs").innerHTML = [["attiva", "Attive"], ["scaduta", "Scadute"], ["esaurita", "Esaurite"], ["eliminata", "Annullate"]]
+    .filter(([k]) => !["eliminata", "scaduta"].includes(k) || count(k))
+    .map(([k, l]) => `<button data-filter="${k}" ${k === "scaduta" ? 'class="warn"' : ""} aria-pressed="${filter === k}">${l} ${count(k)}</button>`).join("");
   $(".tabs").querySelectorAll("button").forEach((b) => (b.onclick = () => { filter = b.dataset.filter; renderList(); }));
 
   const found = results();
   const list = $(".list");
   if (found.length) {
-    list.innerHTML = found.map((c) => `<li><button class="item ${c.status === "attiva" ? "" : "off"}" data-id="${c.id}" aria-current="${c.id === selected && page === "carte"}">
+    list.innerHTML = found.map((c) => `<li><button class="item ${isOff(c) ? "off" : ""}" data-id="${c.id}" aria-current="${c.id === selected && page === "carte"}">
       <span class="code">${esc(c.code)}</span>
       <span class="who"><span>${esc(c.recipient)}</span><span>da ${esc(c.buyer)}</span></span>
-      <span class="sum">${euro(c.balance)}${c.status === "attiva" ? "" : `<small>${STATUS[c.status]}</small>`}</span></button></li>`).join("");
+      <span class="sum">${euro(c.balance)}${c.status === "attiva" ? "" : `<small class="${c.status === "scaduta" ? "warn" : ""}">${STATUS[c.status]}</small>`}</span></button></li>`).join("");
     list.querySelectorAll(".item").forEach((b) => (b.onclick = () => select(b.dataset.id)));
   } else if (query.trim()) {
     const asked = query;
@@ -151,12 +153,12 @@ function renderList() {
     $("#import").onclick = importLegacy;
   } else list.innerHTML = `<li class="nothing">Nessuna carta qui.</li>`;
 
-  const live = state.cards.filter((c) => c.status === "attiva");
+  const live = state.cards.filter((c) => !isOff(c));
   $(".total").innerHTML = `<span>${plural(live.length, "carta attiva", "carte attive")}</span><strong>${euro(live.reduce((n, c) => n + c.balance, 0))}</strong>`;
 }
 
 function select(id) {
-  selected = id; page = "carte"; mode = "spesa";
+  selected = id; page = "carte"; mode = "spesa"; accepted = null;
   render();
   $(".pane").scrollTop = 0;
   $("#amount")?.focus();
@@ -176,14 +178,13 @@ function renderPane() {
   const undone = new Set(c.movements.map((m) => m.undoes).filter(Boolean));
   let left = 0;
   const rows = c.movements.map((m) => ({ m, left: (left += m.cents) })).reverse();
-  const usable = c.status === "attiva";
 
   pane.innerHTML = `<div class="detail">
     <div>
-      <div class="plastic ${c.type} ${usable ? "" : "off"}">
+      <div class="plastic ${c.type} ${isOff(c) ? "off" : ""}">
         <div class="num"><small>${digital ? "Carta digitale" : "Carta numero"}</small>${esc(c.code)}</div>
         <div><div class="amount ${euro(c.balance).length > 9 ? "long" : ""}">${euro(c.balance)}</div>
-        <div class="state">${usable ? "Saldo disponibile" : STATUS[c.status]}</div></div>
+        <div class="state">${c.status === "scaduta" ? `<span class="warn">Scaduta il ${day(c.expiresAt)}</span>` : isOff(c) ? STATUS[c.status] : "Saldo disponibile"}</div></div>
       </div>
       <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
       <div class="actions">
@@ -194,13 +195,14 @@ function renderPane() {
     </div>
     <div>${sidePanel(c)}</div>
     <div class="history"><h2>Movimenti</h2><table><thead><tr><th>Data</th><th>Movimento</th><th class="n">Importo</th><th class="n">Saldo</th><th></th></tr></thead><tbody>
-      ${rows.map(({ m, left }) => `<tr><td>${dateTime(m.at)}</td><td>${NAMES[m.type] || esc(m.type)}</td>
+      ${rows.map(({ m, left }) => `<tr><td>${dateTime(m.type === "importazione" ? c.createdAt : m.at)}</td><td>${NAMES[m.type] || esc(m.type)}</td>
         <td class="n ${undone.has(m.id) ? "struck" : ""}">${m.cents > 0 ? "+" : ""}${euro(m.cents)}</td><td class="n">${euro(left)}</td>
         <td class="n">${!c.deletedAt && ["spesa", "ricarica", "correzione"].includes(m.type) && !undone.has(m.id) ? `<button class="link" data-undo="${m.id}">Annulla</button>` : ""}</td></tr>`).join("")}
     </tbody></table></div></div>`;
 
   const on = (sel, fn) => { const el = $(sel, pane); if (el) el.onclick = fn; };
   on("#restore", () => attempt(async () => { await call("restore", c.id); render(); toast("Carta ripristinata"); }));
+  on("#accept", () => { accepted = c.id; renderPane(); $("#amount").focus(); });
   on("#send", () => sendDialog(c.id));
   on("#edit", () => editDialog(c));
   on("#remove", () => removeDialog(c));
@@ -216,8 +218,8 @@ function sidePanel(c) {
   const more = [c.type === "fisica" && ["ricarica", "Ricarica la carta"], ["correzione", "Correggi il saldo"]].filter(Boolean);
   if (mode === "spesa" && c.status === "esaurita")
     return `<div class="notice">Il saldo di questa carta è finito.</div>${tools(more)}`;
-  if (mode === "spesa" && c.status === "scaduta")
-    return `<div class="notice">Questa carta è scaduta il ${day(c.expiresAt)}. Per accettarla lo stesso, cambia la scadenza in Modifica dati.</div>`;
+  if (mode === "spesa" && c.status === "scaduta" && accepted !== c.id)
+    return `<div class="notice"><h2>Carta scaduta</h2><p>È scaduta il ${day(c.expiresAt)} e ha ancora ${euro(c.balance)}. Decidi tu se accettarla.</p><button class="btn" id="accept">Accetta lo stesso</button></div>${tools(more)}`;
   const t = {
     spesa: ["Quanto ha speso?", "Scala dal saldo"],
     ricarica: ["Quanto vuoi aggiungere?", "Ricarica"],
@@ -254,10 +256,10 @@ function wirePay(form, c) {
   onSubmit(form, async () => {
     const typed = Money.parse(input.value);
     const kind = mode;
-    await call("move", c.id, kind, over ? plainEuro(c.balance) : input.value);
+    await call("move", c.id, kind, over ? plainEuro(c.balance) : input.value, { acceptExpired: accepted === c.id });
     const now = cardById(c.id);
     const last = now.movements.at(-1);
-    mode = "spesa";
+    mode = "spesa"; accepted = null;
     render();
     const text = kind === "spesa"
       ? `Scalati ${euro(-last.cents)}. ${over ? `Da incassare ancora ${euro(typed + last.cents)}.` : `Restano ${euro(now.balance)}.`}`
@@ -284,7 +286,7 @@ function startNew(values = {}) {
 }
 
 function defaultExpiry() {
-  const n = state.settings.expiryMonths;
+  const n = state.settings.validityMonths;
   if (!n) return "";
   const d = new Date(), target = d.getMonth() + n;
   const out = new Date(d.getFullYear(), target, d.getDate());
@@ -457,7 +459,7 @@ async function renderSettings() {
     <form class="block" novalidate>
       <div class="fields">
         <div><label for="s-p">Importi proposti</label><input class="input" id="s-p" name="presets" value="${s.presets.map(plainEuro).join(" ")}"></div>
-        <div><label for="s-m">Mesi di validità <small>(0 = senza scadenza)</small></label><input class="input" id="s-m" name="expiryMonths" inputmode="numeric" value="${s.expiryMonths}"></div>
+        <div><label for="s-m">Mesi di validità <small>(0 = senza scadenza)</small></label><input class="input" id="s-m" name="validityMonths" inputmode="numeric" value="${s.validityMonths}"></div>
         <div class="wide"><label for="s-t">Messaggio per le carte digitali</label><textarea class="input" id="s-t" name="message">${esc(s.message)}</textarea>
         <p class="hint">L'app sostituisce {acquirente}, {destinatario}, {codice}, {importo} e {scadenza} con i dati della carta.</p></div>
         <p class="error wide" role="alert"></p></div>
@@ -517,5 +519,15 @@ document.addEventListener("keydown", (e) => {
     page = "carte"; query = ""; selected = null; mode = "spesa";
     $("#search").value = ""; render(); $("#search").focus();
   }
+});
+// Left open overnight, a card can expire: look again when the window comes back.
+let seenDay = new Date().toDateString();
+window.addEventListener("focus", async () => {
+  if (new Date().toDateString() === seenDay) return;
+  seenDay = new Date().toDateString();
+  await call("state");
+  if (state.status !== "ok" || page !== "carte" || dialog.open || !$(".desk")) return;
+  renderList();
+  if (!$("#amount")?.value) renderPane();
 });
 call("state").then(() => { render(); $("#search")?.focus(); });

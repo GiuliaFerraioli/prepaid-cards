@@ -102,6 +102,9 @@ test("digital cards need payment, get unique codes, expire, do not top up", () =
   clock.t = new Date(2026, 11, 31, 0, 1);
   assert.equal(card(store, id).status, "scaduta");
   assert.throws(() => store.move(id, "spesa", "10"), /scaduta/);
+  store.move(id, "spesa", "10", { acceptExpired: true });
+  assert.equal(card(store, id).balance, 8000);
+  assert.equal(card(store, id).status, "scaduta");
 });
 
 test("saved data survives reopening; missing or damaged register is never replaced", () => {
@@ -134,6 +137,19 @@ test("a change made outside the app is not overwritten", () => {
   store.move(id, "spesa", "1");
 });
 
+test("six months is the default, also for registers saved before it was", () => {
+  const { store, opts } = fresh();
+  assert.equal(store.state().settings.validityMonths, 6);
+  const db = JSON.parse(fs.readFileSync(store.file, "utf8"));
+  delete db.settings.validityMonths;
+  db.settings.expiryMonths = 0;
+  fs.writeFileSync(store.file, JSON.stringify(db));
+  const reopened = new Store(opts);
+  assert.equal(reopened.state().settings.validityMonths, 6);
+  reopened.saveSettings({ ...reopened.state().settings, presets: "50", validityMonths: "0" });
+  assert.equal(new Store(opts).state().settings.validityMonths, 0);
+});
+
 test("choosing a folder with a register opens it", () => {
   const { store, root } = fresh();
   store.issue(physical());
@@ -155,7 +171,26 @@ test("old file: values, dates, warnings, broken rows", () => {
   assert.equal(new Date(c[0].createdAt).getTime(), new Date(2024, 4, 16, 23, 15).getTime());
   assert.equal(c[3].status, "esaurita");
   // duplicate numbers from the old file stay usable
-  store.move(c[0].id, "spesa", "1");
+  store.move(c[0].id, "spesa", "1", { acceptExpired: true });
+  // six months from purchase
+  assert.deepEqual(c.slice(0, 3).map((x) => [x.expiresAt, x.status]), [["2024-11-16", "scaduta"], ["2026-03-19", "scaduta"], ["2026-07-31", "scaduta"]]);
+});
+
+test("cards imported by an earlier version get their expiry once", () => {
+  const { store, opts } = fresh();
+  store.importLegacy("1|100|a|b|31/08/2026 10:00\n2|100|c|d|01/01/2026 10:00\n");
+  const id = store.issue(physical({ expiresAt: "" }));
+  const db = JSON.parse(fs.readFileSync(store.file, "utf8"));
+  delete db.importedExpirySet;
+  db.cards.forEach((c) => { c.expiresAt = null; });
+  fs.writeFileSync(store.file, JSON.stringify(db));
+  const next = new Store(opts);
+  const [one, two] = next.state().cards;
+  assert.deepEqual([one.expiresAt, one.status, two.expiresAt, two.status], ["2027-02-28", "attiva", "2026-07-01", "scaduta"]);
+  assert.equal(card(next, id).expiresAt, null);
+  assert.equal(two.balance, 10000);
+  next.edit(two.id, { ...two, expiresAt: "" });
+  assert.equal(card(new Store(opts), two.id).expiresAt, null);
 });
 
 test("importing again aligns untouched cards and respects used ones", () => {
@@ -163,7 +198,7 @@ test("importing again aligns untouched cards and respects used ones", () => {
   store.importLegacy("1|100|a|b|01/01/2026 10:00\n2|100|c|d|01/01/2026 10:00\n3|100|e|f|01/01/2026 10:00\n");
   assert.deepEqual(store.planLegacy("1|100|a|b|01/01/2026 10:00\n2|100|c|d|01/01/2026 10:00\n3|100|e|f|01/01/2026 10:00\n").counts, { invariata: 3 });
   const [one] = store.state().cards;
-  store.move(one.id, "spesa", "40");
+  store.move(one.id, "spesa", "40", { acceptExpired: true });
   store.importLegacy("1|100|a|b|01/01/2026 10:00\n2|55,5|c|d|05/01/2026 10:00\n9|10|g|h|01/01/2026 10:00\n");
   const by = Object.fromEntries(store.state().cards.map((c) => [c.code, c.balance]));
   assert.deepEqual(by, { 1: 6000, 2: 5550, 3: 0, 9: 1000 });

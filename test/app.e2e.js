@@ -12,7 +12,12 @@ const path = require("node:path");
   const data = path.join(root, "OneDrive", "Carte Regalo");
   const old = path.join(root, "FileCarte.txt");
   const names = ["anna|bruno", "GRUPPOPROVA|TESTANTONIO", "ditta esempio|carla", "dario|elena", "<b>x</b>|O'Neri"];
-  fs.writeFileSync(old, Array.from({ length: 24 }, (_, i) => `${i * 5 + 1}|${[10, 200, "4,5", 1550, 325][i % 5]}|${names[i % 5]}|${String(i + 1).padStart(2, "0")}/0${(i % 9) + 1}/2025 12:3${i % 10}`).join("\r\n") + "\r\nriga rotta|3\r\n");
+  // Bought in the last weeks, except the last one, which is long expired.
+  const bought = (i) => {
+    const d = new Date(Date.now() - (i + 1) * 864e5);
+    return i === 23 ? "10/01/2025" : [d.getDate(), d.getMonth() + 1, d.getFullYear()].map((n) => String(n).padStart(2, "0")).join("/");
+  };
+  fs.writeFileSync(old, Array.from({ length: 24 }, (_, i) => `${i * 5 + 1}|${[10, 200, "4,5", 1550, 325][i % 5]}|${names[i % 5]}|${bought(i)} 12:3${i % 10}`).join("\r\n") + "\r\nriga rotta|3\r\n");
 
   const launch = async () => {
     const app = await _electron.launch({ executablePath: require("electron"), args: [path.join(__dirname, "..")], env: { ...process.env, CARTE_PROFILE: path.join(root, "pc"), OneDrive: path.join(root, "OneDrive") } });
@@ -44,6 +49,7 @@ const path = require("node:path");
   await page.click("#yes");
   await see("24 carte aggiunte");
   assert.equal(await page.locator(".item").count(), 24);
+  await page.getByText("Scadute 1").waitFor();
   await shot("03-home");
 
   // Spend on a physical card, typed with its leading zeros.
@@ -51,6 +57,7 @@ const path = require("node:path");
   await page.press("#search", "Enter");
   assert.equal(await page.evaluate(() => document.activeElement.id), "amount");
   assert.equal(await text("#pay .error"), "");
+  assert.match(await text(".history tbody tr"), new RegExp(`^${bought(1)}, 12:31\\s+Carta emessa\\s+\\+200`));
   await page.fill("#amount", "54,50");
   await see(/restano 145,50/);
   await shot("04-spend");
@@ -85,6 +92,10 @@ const path = require("node:path");
 
   // Physical card, number already in use, then a free one.
   await page.click("header [data-go=nuova]");
+  const due = new Date(); const dayNow = due.getDate();
+  due.setDate(1); due.setMonth(due.getMonth() + 6);
+  due.setDate(Math.min(dayNow, new Date(due.getFullYear(), due.getMonth() + 1, 0).getDate()));
+  assert.equal(await page.inputValue("[name=expiresAt]"), due.toLocaleDateString("sv-SE"));
   await page.fill("[name=code]", "11");
   await page.click("[data-cents='10000']");
   await page.fill("[name=buyer]", "Paola Finta");
@@ -160,6 +171,31 @@ const path = require("node:path");
   ({ app, page } = await launch());
   await page.locator(".item").first().waitFor();
   assert.equal(await text(".total"), total);
+  await app.close();
+
+  // An expired card stays among the active ones, flagged, and he decides.
+  const file = path.join(data, "carte.json");
+  const db = JSON.parse(fs.readFileSync(file, "utf8"));
+  db.cards.find((c) => c.code === "500").expiresAt = "2026-01-31";
+  fs.writeFileSync(file, JSON.stringify(db));
+  ({ app, page } = await launch());
+  await page.getByText("Scadute 2").waitFor();
+  assert.equal(await text(".total"), total);
+  assert.match(await page.locator(".item", { hasText: "Gino Finto" }).innerText(), /Scaduta/);
+  await page.fill("#search", "500");
+  await page.press("#search", "Enter");
+  await see("Decidi tu se accettarla");
+  assert.equal(await page.locator("#amount").count(), 0);
+  await page.fill("#search", "");
+  await shot("15-expired");
+  await page.click("[data-filter=scaduta]");
+  assert.equal(await page.locator(".item").count(), 2);
+  await page.click("#accept");
+  await page.fill("#amount", "30");
+  await shot("16-expired-accepted");
+  await page.press("#amount", "Enter");
+  await see(/Restano 70/);
+  await see("Decidi tu se accettarla");
   await app.close();
 
   // The register file disappears: the app must say so, not start empty.

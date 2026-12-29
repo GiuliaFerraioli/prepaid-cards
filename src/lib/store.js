@@ -13,7 +13,7 @@ const KEEP_BACKUPS = 90;
 
 const DEFAULT_SETTINGS = {
   presets: [5000, 10000, 15000, 20000],
-  expiryMonths: 0,
+  validityMonths: 6, // replaces expiryMonths, which was saved as 0 before 6 became the default
   message:
     "Ciao {acquirente}! Ecco la carta regalo del Ristorante Carlo Ferraioli per {destinatario}.\n\n" +
     "Codice: {codice}\nValore: {importo}\n{scadenza}\n" +
@@ -28,6 +28,15 @@ const isLive = (card) => !card.deletedAt && balanceOf(card) > 0;
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const pad = (n) => String(n).padStart(2, "0");
 const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+// Expiry day some months after a date; 31 August + 6 months is the end of February.
+function expiryAfter(iso, months) {
+  if (!months) return null;
+  const from = new Date(iso);
+  const to = new Date(from.getFullYear(), from.getMonth() + months, from.getDate());
+  if (to.getDate() !== from.getDate()) to.setDate(0);
+  return dayKey(to);
+}
 
 // OneDrive and antivirus can hold a file for a moment on Windows.
 function retry(fn) {
@@ -56,6 +65,12 @@ function parseRegister(text) {
       throw new Error("una carta è danneggiata");
   }
   db.settings = { ...DEFAULT_SETTINGS, ...db.settings };
+  delete db.settings.expiryMonths;
+  // Cards imported before expiry existed get one, once: a date he clears later stays cleared.
+  if (!db.importedExpirySet) {
+    for (const c of db.cards) if (c.legacy && !c.expiresAt) c.expiresAt = expiryAfter(c.createdAt, db.settings.validityMonths);
+    db.importedExpirySet = true;
+  }
   return db;
 }
 
@@ -274,7 +289,7 @@ class Store {
     });
   }
 
-  move(id, kind, amount) {
+  move(id, kind, amount, { acceptExpired = false } = {}) {
     const cents = Money.parse(amount);
     if (cents === null || (cents === 0 && kind !== "correzione")) fail("Scrivi un importo, per esempio 45 oppure 45,50.");
     this.change((db) => {
@@ -282,7 +297,7 @@ class Store {
       if (card.deletedAt) fail("Questa carta è stata annullata.");
       const balance = balanceOf(card);
       if (kind === "spesa") {
-        if (card.expiresAt && card.expiresAt < dayKey(this.now())) fail("Questa carta è scaduta. Se vuoi accettarla, cambia la scadenza in Modifica dati.");
+        if (!acceptExpired && card.expiresAt && card.expiresAt < dayKey(this.now())) fail("Questa carta è scaduta. Per usarla, premi prima Accetta lo stesso.");
         if (cents > balance) fail(`Sulla carta ci sono solo ${Money.format(balance)}.`);
         card.movements.push(this.movement("spesa", -cents));
       } else if (kind === "ricarica") {
@@ -337,12 +352,12 @@ class Store {
   saveSettings(input) {
     const presets = String(input.presets).split(/[\s;]+/).filter(Boolean).map(Money.parse);
     if (!presets.length || presets.some((c) => !c)) fail("Scrivi gli importi separati da uno spazio, per esempio: 50 100 150 200.");
-    const months = Number(input.expiryMonths || 0);
+    const months = Number(input.validityMonths || 0);
     if (!Number.isInteger(months) || months < 0 || months > 120) fail("I mesi di validità devono essere un numero tra 0 e 120.");
     const message = String(input.message ?? "").trim().slice(0, 2000);
     if (!message.includes("{codice}")) fail("Il messaggio deve contenere {codice}, altrimenti il cliente non riceve il codice.");
     this.change((db) => {
-      db.settings = { presets: [...new Set(presets)].slice(0, 8), expiryMonths: months, message };
+      db.settings = { presets: [...new Set(presets)].slice(0, 8), validityMonths: months, message };
     });
   }
 
@@ -400,7 +415,7 @@ class Store {
             id: randomUUID(), type: "fisica", code: r.code,
             buyer: r.buyer || "Sconosciuto", recipient: r.recipient || "Sconosciuto",
             phone: "", email: "", payment: "",
-            createdAt: r.createdAt || at, expiresAt: null, deletedAt: null,
+            createdAt: r.createdAt || at, expiresAt: expiryAfter(r.createdAt || at, db.settings.validityMonths), deletedAt: null,
             legacy: { buyer: r.buyer, recipient: r.recipient },
             movements: [this.movement("importazione", r.cents)],
           });
